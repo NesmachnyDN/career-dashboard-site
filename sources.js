@@ -191,13 +191,92 @@
     'monitoring':'Мониторинг',
   }[state] || state || '—');
 
+  const researchPriorityLabel = p => ({A:'Стратегический',B:'Перспективный',C:'Резерв исследования'}[p] || 'Не определён');
+  const unknownReason = id => ({
+    compensation:'Фиксированный бюджет подходящей роли не подтверждён.',
+    stability:'Нет достаточных актуальных данных об устойчивости.',
+    architecture:'Недостаточно данных о полномочиях и governance.',
+    growth:'Нет сопоставимого подтверждения возможностей роста.',
+    complexity:'Сложность целевых проектов не установлена.',
+    format:'Формат конкретной подходящей роли не подтверждён.',
+    ai:'Нет достаточного сигнала о применении ИИ в целевом контуре.'
+  }[id] || 'Недостаточно данных.');
+  let researchPriority = 'all', researchQuery = '';
+
+  function researchCard(company) {
+    const evidence = company.sources || [];
+    const criteria = company.criteria || [];
+    const links = indices => (indices || []).map(i => {
+      const source = evidence[i];
+      return source && safe(source.url) ? '<a href="' + escS(source.url) + '" target="_blank" rel="noopener noreferrer">[' + (i + 1) + ']</a>' : '';
+    }).join(' ');
+    const priority = ['A','B','C'].includes(company.priority) ? company.priority : 'unknown';
+    const coverage = company.coverage_weight || 0;
+    const monitoring = company.monitoring || [];
+    const score = company.total_score !== null && company.total_score !== undefined
+      ? numberOrDash(company.total_score) + ' / 100'
+      : coverage ? numberOrDash(company.earned_points) + ' / ' + coverage + ' проверенных баллов'
+      : 'Оценка не рассчитана';
+    return '<details class="employer-research-card"><summary>'
+      + '<div class="employer-card-head"><strong>' + escS(company.name) + '</strong>'
+      + '<span class="employer-priority priority-' + priority + '">' + escS(priority) + ' · ' + escS(researchPriorityLabel(priority)) + '</span></div>'
+      + '<div class="employer-card-rating"><span>' + escS(score) + '</span><span class="employer-coverage">' + escS(coverage) + '% по весам критериев</span></div>'
+      + '<progress class="employer-coverage-bar" value="' + Number(coverage) + '" max="100" aria-label="Покрытие критериев доказательствами"></progress>'
+      + '<div class="employer-card-sub">' + (monitoring.length ? 'Есть источник мониторинга' : 'В исследовании; активный источник не привязан') + ' · ' + evidence.length + ' источников доказательств</div>'
+      + '<p class="employer-card-summary">' + escS(company.summary || '') + '</p>'
+      + '</summary><div class="employer-card-content">'
+      + (company.scope ? '<p><strong>Целевой контур:</strong> ' + escS(company.scope) + '</p>' : '')
+      + '<div class="employer-criteria">' + criteria.map(c => '<div class="employer-criterion"><div class="employer-criterion-head"><strong>' + escS(c.label) + '</strong><span>вес ' + escS(c.weight) + '%</span><span class="employer-score">' + (c.score === null || c.score === undefined ? 'Неизвестно' : escS(c.score) + ' / 5') + '</span></div><p>' + escS(c.note || unknownReason(c.id)) + ' ' + links(c.source_indices) + '</p></div>').join('') + '</div>'
+      + '<h3>Источники исследования</h3>' + (evidence.length ? '<ol class="employer-evidence">' + evidence.map(s=>'<li>' + (safe(s.url)?'<a href="' + escS(s.url) + '" target="_blank" rel="noopener noreferrer">' + escS(s.label || s.url) + '</a>':escS(s.label || 'Источник')) + ' <span>проверено: ' + escS(s.observed_at || '—') + '</span></li>').join('') + '</ol>' : '<p class="section-note">Связанные публичные доказательства ещё не собраны.</p>')
+      + '<h3>Мониторинг вакансий</h3>' + (monitoring.length ? monitoring.map(a=>'<div class="employer-monitor"><strong>' + (safe(a.entrypoint)?'<a href="' + escS(a.entrypoint) + '" target="_blank" rel="noopener noreferrer">' + escS(a.name) + '</a>':escS(a.name)) + '</strong><span>' + escS(tierLabel(a.tier)) + ' · ' + escS(targetStateLabel(a.state)) + '</span><span>28 дней: проверок ' + escS(numberOrDash(a.checks_28d)) + ' · квалифицировано ' + escS(numberOrDash(a.qualified_28d)) + ' · целевых ' + escS(numberOrDash(a.actionable_28d)) + '</span></div>').join('') : '<p class="section-note">Нет активного связанного источника в реестре. Это не означает отсутствия вакансий.</p>')
+      + (company.unlinked_refs?.length ? '<p class="section-note">Часть ранее указанных источников сейчас не активна или не найдена в реестре.</p>' : '')
+      + '</div></details>';
+  }
+
+  function employerResearchSection(model) {
+    const research = model?.research;
+    if (!research) return '';
+    const s = research.summary || {};
+    const report = safe(research.report_url);
+    return '<div class="section employer-research-section"><div class="section-head"><div><h2>Исследование работодателей</h2>'
+      + '<p class="section-note">Срез на ' + escS(research.as_of) + ' · экспертный приоритет исследования, не гарантия оффера или зарплаты.</p></div>'
+      + (report ? '<a class="employer-report-link" href="' + escS(report) + '" target="_blank" rel="noopener noreferrer">Полный отчёт ↗</a>' : '') + '</div>'
+      + '<div class="grid cards source-metrics employer-kpis">'
+      + '<div class="metric"><span class="metric-label">Групп работодателей</span><strong>' + escS(s.total || 0) + '</strong><span class="metric-note">Связано с мониторингом: ' + escS(s.monitored_subjects || 0) + '</span></div>'
+      + ['A','B','C'].map(p=>'<div class="metric"><span class="metric-label">' + escS(p + ' · ' + researchPriorityLabel(p)) + '</span><strong>' + escS(s[p] || 0) + '</strong></div>').join('')
+      + '</div><div class="employer-method"><strong>Как читать рейтинг</strong><p>Оценки 0–5 отражают качество публичных сигналов по критериям. Баллы суммируются с весами только по оценённым критериям; неизвестное не равно нулю. Пока доказательства неполны, итоговый балл из 100 не рассчитывается. Сравнивать частичные баллы разных компаний напрямую нельзя.</p><div class="employer-weights">'
+      + (research.criteria || []).map(c=>'<span>' + escS(c.label) + ' <strong>' + escS(c.weight) + '%</strong></span>').join('')
+      + '</div><p class="section-note">Компенсация проверяется отдельно по бюджету конкретной роли; приоритет A/B/C не означает прохождение финансового фильтра.</p></div>'
+      + '<div class="source-controls"><label>Приоритет <select id="employer-research-priority"><option value="all">Все группы</option>'
+      + ['A','B','C'].map(p=>'<option value="' + p + '"' + (researchPriority === p ? ' selected' : '') + '>' + escS(p + ' — ' + researchPriorityLabel(p)) + '</option>').join('')
+      + '</select></label><label class="employer-search-label">Работодатель <input id="employer-research-query" type="search" placeholder="Поиск по названию…" value="' + escS(researchQuery) + '"></label></div>'
+      + '<p id="employer-research-count" class="section-note" aria-live="polite"></p><div id="employer-research-cards" class="employer-research-cards"></div></div>';
+  }
+
+  function bindEmployerResearch(root, model) {
+    const research = model?.research;
+    const container = root.querySelector('#employer-research-cards');
+    if (!research || !container) return;
+    const update = () => {
+      const q = researchQuery.toLocaleLowerCase('ru-RU');
+      const rows = (research.companies || []).filter(c=>(researchPriority==='all'||c.priority===researchPriority)
+        && (!q || String(c.name || '').toLocaleLowerCase('ru-RU').includes(q)));
+      container.innerHTML = rows.map(researchCard).join('') || '<div class="empty">По фильтру работодателей нет.</div>';
+      const label = root.querySelector('#employer-research-count');
+      if (label) label.textContent = 'Показано ' + rows.length + ' из ' + (research.companies || []).length;
+    };
+    root.querySelector('#employer-research-priority')?.addEventListener('change',e=>{researchPriority=e.target.value;update();});
+    root.querySelector('#employer-research-query')?.addEventListener('input',e=>{researchQuery=e.target.value.trim();update();});
+    update();
+  }
+
   function targetAccountsSection(data) {
     const model = data?.target_accounts;
     if (!model) return '';
     const summary = model.summary || {};
     const rows = model.accounts || [];
-    return `<div class="section">
-      <div class="section-head"><div><h2>Целевые работодатели</h2><p class="section-note">Account-centric представление поверх существующих employer source registries: один список стратегических компаний без дублирования URL и source facts. Приоритет high для mandatory employer sources и из watchlist priority.</p></div></div>
+    return employerResearchSection(model) + `<div class="section">
+      <div class="section-head"><div><h2>Мониторинг целевых работодателей</h2><p class="section-note">Account-centric представление поверх существующих employer source registries: один список стратегических компаний без дублирования URL и source facts. Приоритет high для mandatory employer sources и из watchlist priority.</p></div></div>
       <div class="grid cards source-metrics">
         <div class="metric"><span class="metric-label">Целевых работодателей</span><strong>${summary.total||0}</strong><span class="metric-note">high: ${summary.high_priority||0} · medium: ${summary.medium_priority||0}</span></div>
         <div class="metric"><span class="metric-label">Требуют внимания</span><strong>${summary.needs_attention||0}</strong><span class="metric-note">coverage debt / access risk</span></div>
@@ -308,6 +387,7 @@
       <p class="section-note">${escS(data.methodology?.legacy_definition||'')}</p>
     </div>`;
 
+    bindEmployerResearch(root, data.target_accounts);
     root.querySelector('#source-stream')?.addEventListener('change',e=>{stream=e.target.value;renderSources();});
     root.querySelector('#source-mode')?.addEventListener('change',e=>{mode=e.target.value;renderSources();});
     root.querySelector('#source-sort')?.addEventListener('change',e=>{sortMode=e.target.value;renderSources();});
@@ -316,14 +396,40 @@
 
   function activate() {
     document.querySelectorAll('#nav button').forEach(b=>b.classList.remove('active'));
+    document.querySelector('#target-employers-nav')?.classList.remove('active');
     document.querySelector('#sources-nav')?.classList.add('active');
     const title=document.querySelector('#view-title');
     if(title) title.textContent='Источники данных';
     renderSources();
   }
 
+  function activateEmployers() {
+    document.querySelectorAll('#nav button').forEach(b=>b.classList.remove('active'));
+    document.querySelector('#sources-nav')?.classList.remove('active');
+    document.querySelector('#target-employers-nav')?.classList.add('active');
+    const search = document.querySelector('#search');
+    if (search) search.value = researchQuery;
+    const title = document.querySelector('#view-title');
+    if (title) title.textContent = 'Целевые работодатели';
+    const root = document.querySelector('#view');
+    if (!root) return;
+    const data = snapshot?.source_analytics;
+    root.innerHTML = targetAccountsSection(data) || '<div class="empty">Данные работодателей появятся после следующей сборки.</div>';
+    bindEmployerResearch(root, data?.target_accounts);
+  }
+
   document.addEventListener('DOMContentLoaded',()=>{
     document.querySelector('#sources-nav')?.addEventListener('click',activate);
-    document.querySelector('#nav')?.addEventListener('click',()=>document.querySelector('#sources-nav')?.classList.remove('active'));
+    document.querySelector('#target-employers-nav')?.addEventListener('click',activateEmployers);
+    document.querySelector('#search')?.addEventListener('input',e=>{
+      if (!document.querySelector('#target-employers-nav')?.classList.contains('active')) return;
+      e.stopImmediatePropagation();
+      const input = document.querySelector('#employer-research-query');
+      if (input) {input.value=e.target.value;input.dispatchEvent(new Event('input'));}
+    },true);
+    document.querySelector('#nav')?.addEventListener('click',()=>{
+      document.querySelector('#sources-nav')?.classList.remove('active');
+      document.querySelector('#target-employers-nav')?.classList.remove('active');
+    });
   });
 })();
